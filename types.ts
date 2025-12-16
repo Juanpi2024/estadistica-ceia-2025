@@ -11,6 +11,7 @@ export interface GradeDistribution {
   range: string;
   count: number;
   fill?: string;
+  [key: string]: any;
 }
 
 export interface AttendanceRecord {
