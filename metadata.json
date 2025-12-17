@@ -1,5 +1,7 @@
 {
   "name": "EduStats Dashboard",
   "description": "A modern analytics dashboard for viewing detailed educational statistics by course, including grades, attendance, and student performance.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [
+    "microphone"
+  ]
 }

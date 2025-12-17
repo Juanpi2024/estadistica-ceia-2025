@@ -21,13 +21,13 @@ const s = (id: string, name: string, grade: number | null, attendance: number | 
 };
 
 export const DEMOGRAPHIC_CASES = [
-  { name: 'Yordán Troncoso', ageGroup: 'Menor (17)', course: '7°/8° Básico', attendance: 2, status: 'Reprobado', type: 'minor' },
-  { name: 'Estrella Zambrano', ageGroup: 'Menor (17)', course: '1°/2° Elec', attendance: 3, status: 'Reprobado', type: 'minor' },
-  { name: 'Benjamín Cancino', ageGroup: 'Menor (16)', course: '7°/8° Básico', attendance: 7, status: 'Reprobado', type: 'minor' },
-  { name: 'Natalia Valdés', ageGroup: 'Joven (22)', course: '1°/2° Párv', attendance: 9, status: 'Reprobado', type: 'young_adult' },
-  { name: 'Luis Antinao', ageGroup: 'Mayor (68)', course: '1°/2° HC', attendance: 94, status: 'Promovido', type: 'adult' },
-  { name: 'Bernardita Fuenzalida', ageGroup: 'Mayor (34)', course: '3° Párv', attendance: 98, status: 'Promovido', type: 'adult' },
-  { name: 'Alejandro Gajardo', ageGroup: 'Mayor (38)', course: '3°/4° HC', attendance: 94, status: 'Promovido', type: 'adult' }
+  { name: 'Yordán Troncoso', ageGroup: 'Menor (17)', course: '7°/8° Básico', attendance: 2, status: 'Repitente', type: 'minor' },
+  { name: 'Estrella Zambrano', ageGroup: 'Menor (17)', course: '1°/2° Elec', attendance: 3, status: 'Repitente', type: 'minor' },
+  { name: 'Benjamín Cancino', ageGroup: 'Menor (16)', course: '7°/8° Básico', attendance: 7, status: 'Repitente', type: 'minor' },
+  { name: 'Natalia Valdés', ageGroup: 'Joven (22)', course: '1°/2° Párv', attendance: 9, status: 'Repitente', type: 'young_adult' },
+  { name: 'Luis Antinao', ageGroup: 'Adulto Mayor (68)', course: '1°/2° HC', attendance: 94, status: 'Promovido', type: 'adult' },
+  { name: 'Bernardita Fuenzalida', ageGroup: 'Adulto (34)', course: '3° Párv', attendance: 98, status: 'Promovido', type: 'adult' },
+  { name: 'Alejandro Gajardo', ageGroup: 'Adulto (38)', course: '3°/4° HC', attendance: 94, status: 'Promovido', type: 'adult' }
 ];
 
 export const ARTICLE_7_CASES = [
@@ -81,6 +81,7 @@ export const ARTICLE_7_CASES = [
   { name: 'Barrera Retamal, Yisel Andrea', course: '3° Párvulos', attendance: 57 },
   { name: 'Romero Fuentes, Josefina Ignacia', course: '4° Párvulos', attendance: 57 },
   { name: 'Fuentes Ibañez, Catalina Andrea', course: '4° Párvulos', attendance: 56 },
+  { name: 'Suazo Rosales, Alejandra Antonella', course: '1° y 2° Párvulos', attendance: 55 },
   { name: 'Badilla Villagra, Yaritza Del Carmen', course: '1° y 2° Medio HC', attendance: 55 },
   { name: 'Contreras Martínez, Ivette Massiel', course: '1° y 2° Medio HC', attendance: 55 },
   { name: 'Muñoz Yáñez, Robert Ander', course: '1° y 2° Medio HC', attendance: 55 },
@@ -117,7 +118,7 @@ export const MOCK_COURSES: Course[] = [
     failedStudents: 11,
     averageClassGrade: 4.1,
     averageAttendance: 52,
-    gradeDistribution: [{range:'Promovidos',count:8,fill:'#4ade80'},{range:'Reprobados',count:11,fill:'#ef4444'},{range:'Retirados',count:13,fill:'#94a3b8'}],
+    gradeDistribution: [{range:'Promovidos',count:8,fill:'#4ade80'},{range:'Repitentes',count:11,fill:'#ef4444'},{range:'Retirados',count:13,fill:'#94a3b8'}],
     attendanceHistory: [],
     students: [
       s('e1-1', 'CAILLAHUA SOTO VICTOR HENNRY', null, null, 'Y'),
@@ -169,7 +170,7 @@ export const MOCK_COURSES: Course[] = [
     failedStudents: 8,
     averageClassGrade: 4.7,
     averageAttendance: 49,
-    gradeDistribution: [{range:'Promovidos',count:13,fill:'#4ade80'},{range:'Reprobados',count:8,fill:'#ef4444'},{range:'Retirados',count:18,fill:'#94a3b8'}],
+    gradeDistribution: [{range:'Promovidos',count:13,fill:'#4ade80'},{range:'Repitentes',count:8,fill:'#ef4444'},{range:'Retirados',count:18,fill:'#94a3b8'}],
     attendanceHistory: [],
     students: [
       s('hc1-1', 'AGUILERA TORRES GONZALO', null, null, 'Y'),
@@ -224,11 +225,11 @@ export const MOCK_COURSES: Course[] = [
     initialEnrollment: 19,
     finalEnrollment: 16,
     withdrawnStudents: 3,
-    passedStudents: 11,
-    failedStudents: 5,
+    passedStudents: 12,
+    failedStudents: 4,
     averageClassGrade: 5.2,
     averageAttendance: 58,
-    gradeDistribution: [{range:'Promovidos',count:11,fill:'#4ade80'},{range:'Reprobados',count:5,fill:'#ef4444'},{range:'Retirados',count:3,fill:'#94a3b8'}],
+    gradeDistribution: [{range:'Promovidos',count:12,fill:'#4ade80'},{range:'Repitentes',count:4,fill:'#ef4444'},{range:'Retirados',count:3,fill:'#94a3b8'}],
     attendanceHistory: [],
     students: [
       s('par1-1', 'AGURTO CONTRERAS ROSARIO ANTONIA', 6.0, 50, 'P'),
@@ -247,7 +248,7 @@ export const MOCK_COURSES: Course[] = [
       s('par1-14', 'PEÑA TOLEDO DANIELA PATRICIA', null, null, 'Y'),
       s('par1-15', 'SEGURA LAGOS AMANDA VICTORINA', 4.4, 33, 'R'),
       s('par1-16', 'SEGURA MORALES CONSTANZA CATALINA', 6.0, 74, 'P'),
-      s('par1-17', 'SUAZO ROSALES ALEJANDRA ANTONELLA', 4.8, 55, 'R'),
+      s('par1-17', 'SUAZO ROSALES ALEJANDRA ANTONELLA', 5.0, 55, 'P'),
       s('par1-18', 'VALDÉS JARA NATALIA ESTEFANÍA', 2.4, 9, 'R'),
       s('par1-19', 'VALENZUELA CUEVAS FERNANDA SOLANGE', 3.0, 21, 'R'),
     ]
@@ -267,7 +268,7 @@ export const MOCK_COURSES: Course[] = [
     failedStudents: 2,
     averageClassGrade: 5.4,
     averageAttendance: 72,
-    gradeDistribution: [{range:'Promovidos',count:8,fill:'#4ade80'},{range:'Reprobados',count:2,fill:'#ef4444'},{range:'Retirados',count:3,fill:'#94a3b8'}],
+    gradeDistribution: [{range:'Promovidos',count:8,fill:'#4ade80'},{range:'Repitentes',count:2,fill:'#ef4444'},{range:'Retirados',count:3,fill:'#94a3b8'}],
     attendanceHistory: [],
     students: [
       s('ele3-1', 'ARIAS FUENTES ABRAHAM ALEJANDRO', 6.2, 84, 'P'),
@@ -300,7 +301,7 @@ export const MOCK_COURSES: Course[] = [
     failedStudents: 3,
     averageClassGrade: 5.7,
     averageAttendance: 68,
-    gradeDistribution: [{range:'Promovidos',count:9,fill:'#4ade80'},{range:'Reprobados',count:3,fill:'#ef4444'},{range:'Retirados',count:9,fill:'#94a3b8'}],
+    gradeDistribution: [{range:'Promovidos',count:9,fill:'#4ade80'},{range:'Repitentes',count:3,fill:'#ef4444'},{range:'Retirados',count:9,fill:'#94a3b8'}],
     attendanceHistory: [],
     students: [
       s('par3-1', 'AGUILERA TORRES KATERIN PILAR', 6.5, 93, 'P'),
@@ -341,7 +342,7 @@ export const MOCK_COURSES: Course[] = [
     failedStudents: 3,
     averageClassGrade: 5.7,
     averageAttendance: 59,
-    gradeDistribution: [{range:'Promovidos',count:26,fill:'#4ade80'},{range:'Reprobados',count:3,fill:'#ef4444'},{range:'Retirados',count:16,fill:'#94a3b8'}],
+    gradeDistribution: [{range:'Promovidos',count:26,fill:'#4ade80'},{range:'Repitentes',count:3,fill:'#ef4444'},{range:'Retirados',count:16,fill:'#94a3b8'}],
     attendanceHistory: [],
     students: [
       s('hc3-1', 'ABURTO SANDOVAL RODRIGO IGNACIO', 6.0, 61, 'P'),
@@ -406,7 +407,7 @@ export const MOCK_COURSES: Course[] = [
     failedStudents: 1,
     averageClassGrade: 5.4,
     averageAttendance: 66,
-    gradeDistribution: [{range:'Promovidos',count:6,fill:'#4ade80'},{range:'Reprobados',count:1,fill:'#ef4444'},{range:'Retirados',count:0,fill:'#94a3b8'}],
+    gradeDistribution: [{range:'Promovidos',count:6,fill:'#4ade80'},{range:'Repitentes',count:1,fill:'#ef4444'},{range:'Retirados',count:0,fill:'#94a3b8'}],
     attendanceHistory: [],
     students: [
       s('ele4-1', 'ALFARO NAVARRETE NEHEMIAS ANTONIO', 2.5, 31, 'R'),
@@ -433,7 +434,7 @@ export const MOCK_COURSES: Course[] = [
     failedStudents: 0,
     averageClassGrade: 6.4,
     averageAttendance: 71,
-    gradeDistribution: [{range:'Promovidos',count:11,fill:'#4ade80'},{range:'Reprobados',count:0,fill:'#ef4444'},{range:'Retirados',count:1,fill:'#94a3b8'}],
+    gradeDistribution: [{range:'Promovidos',count:11,fill:'#4ade80'},{range:'Repitentes',count:0,fill:'#ef4444'},{range:'Retirados',count:1,fill:'#94a3b8'}],
     attendanceHistory: [],
     students: [
       s('par4-1', 'CONTRERAS MAUREIRA ROSA ELENA', 6.5, 70, 'P'),
@@ -465,7 +466,7 @@ export const MOCK_COURSES: Course[] = [
     failedStudents: 8,
     averageClassGrade: 3.2,
     averageAttendance: 32,
-    gradeDistribution: [{range:'Promovidos',count:3,fill:'#4ade80'},{range:'Reprobados',count:8,fill:'#ef4444'},{range:'Retirados',count:6,fill:'#94a3b8'}],
+    gradeDistribution: [{range:'Promovidos',count:3,fill:'#4ade80'},{range:'Repitentes',count:8,fill:'#ef4444'},{range:'Retirados',count:6,fill:'#94a3b8'}],
     attendanceHistory: [],
     students: [
       s('bas-1', 'AGÜERO AYALA FERNANDO ISAAC', 1.4, 21, 'R'),

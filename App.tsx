@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { 
   LayoutDashboard, 
   BookOpen, 
@@ -28,7 +28,10 @@ import {
   Calculator,
   Book,
   Wrench,
-  Lightbulb
+  Lightbulb,
+  Mic,
+  MicOff,
+  Volume2
 } from 'lucide-react';
 import {
   BarChart,
@@ -46,8 +49,81 @@ import {
   Cell,
   ComposedChart
 } from 'recharts';
+import { GoogleGenAI, Modality } from "@google/genai";
 import { MOCK_COURSES, GLOBAL_STATS, DEMOGRAPHIC_CASES, ARTICLE_7_CASES } from './constants';
 import { Course, Student } from './types';
+
+// --- TTS Helper Functions ---
+
+function decodeBase64(base64: string) {
+  const binaryString = atob(base64);
+  const len = binaryString.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function decodeAudioData(
+  data: Uint8Array,
+  ctx: AudioContext,
+  sampleRate: number = 24000,
+  numChannels: number = 1,
+): Promise<AudioBuffer> {
+  const dataInt16 = new Int16Array(data.buffer);
+  const frameCount = dataInt16.length / numChannels;
+  const buffer = ctx.createBuffer(numChannels, frameCount, sampleRate);
+
+  for (let channel = 0; channel < numChannels; channel++) {
+    const channelData = buffer.getChannelData(channel);
+    for (let i = 0; i < frameCount; i++) {
+      channelData[i] = dataInt16[i * numChannels + channel] / 32768.0;
+    }
+  }
+  return buffer;
+}
+
+const speakWithGemini = async (text: string) => {
+  try {
+    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash-preview-tts",
+      contents: [{ parts: [{ text: text }] }],
+      config: {
+        responseModalities: [Modality.AUDIO],
+        speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Kore' },
+            },
+        },
+      },
+    });
+
+    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    
+    if (base64Audio) {
+      const outputAudioContext = new (window.AudioContext || (window as any).webkitAudioContext)({sampleRate: 24000});
+      const outputNode = outputAudioContext.createGain();
+      outputNode.connect(outputAudioContext.destination);
+
+      const audioBytes = decodeBase64(base64Audio);
+      const audioBuffer = await decodeAudioData(
+        audioBytes,
+        outputAudioContext,
+        24000,
+        1,
+      );
+      
+      const source = outputAudioContext.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(outputNode);
+      source.start();
+    }
+  } catch (error) {
+    console.error("Error generating speech:", error);
+  }
+};
 
 // --- Data Constants ---
 
@@ -79,6 +155,114 @@ const CRITICAL_SUBJECTS = [
 ];
 
 // --- Components ---
+
+const AppLogo = ({ size = "large" }: { size?: "large" | "small" }) => {
+  const [error, setError] = useState(false);
+  const logoUrl = "https://drive.google.com/thumbnail?id=1o8SO_Icip2yXabpTmYQfXY5xetafzmEH&sz=w256";
+
+  if (error) {
+    if (size === "large") {
+      return (
+        <div className="w-12 h-12 bg-indigo-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-indigo-200 shrink-0">
+          <GraduationCap className="w-7 h-7" />
+        </div>
+      );
+    } else {
+      return (
+        <div className="w-10 h-10 bg-indigo-600 rounded-lg flex items-center justify-center text-white shrink-0">
+          <GraduationCap className="w-6 h-6" />
+        </div>
+      );
+    }
+  }
+
+  return (
+    <img 
+      src={logoUrl} 
+      alt="Logo CEIA25" 
+      className={`${size === "large" ? "w-12 h-12" : "w-10 h-10"} object-contain shrink-0`}
+      onError={() => setError(true)}
+    />
+  );
+};
+
+const VoiceSearchButton = ({ onSearch, placeholderText }: { onSearch: (term: string) => void, placeholderText: string }) => {
+  const [isListening, setIsListening] = useState(false);
+  const recognitionRef = useRef<any>(null);
+
+  const toggleVoiceSearch = () => {
+    if (isListening) {
+        if (recognitionRef.current) {
+            recognitionRef.current.abort();
+        }
+        setIsListening(false);
+        return;
+    }
+
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    
+    if (!SpeechRecognition) {
+      alert("Tu navegador no soporta búsqueda por voz.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognitionRef.current = recognition;
+    
+    recognition.lang = 'es-CL';
+    recognition.continuous = false;
+    recognition.interimResults = false;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+    };
+
+    recognition.onresult = (event: any) => {
+      const transcript = event.results[0][0].transcript;
+      onSearch(transcript);
+    };
+
+    recognition.onerror = (event: any) => {
+      if (event.error !== 'aborted') {
+        console.error("Speech recognition error", event.error);
+      }
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+
+    try {
+        recognition.start();
+    } catch (e) {
+        console.error("Error starting speech recognition:", e);
+        setIsListening(false);
+    }
+  };
+
+  return (
+    <button 
+      onClick={toggleVoiceSearch}
+      title={placeholderText}
+      className={`relative p-3 rounded-xl transition-all flex items-center gap-2 group ${
+        isListening 
+          ? 'bg-red-50 text-red-600 ring-2 ring-red-200 animate-pulse' 
+          : 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-100'
+      }`}
+    >
+      {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+      <span className="hidden md:inline text-sm font-bold">
+        {isListening ? "Escuchando..." : "Búsqueda por Voz"}
+      </span>
+      <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-48 p-2 bg-slate-800 text-white text-xs rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none text-center">
+        {placeholderText}
+        <div className="absolute left-1/2 -translate-x-1/2 top-full w-0 h-0 border-l-4 border-r-4 border-t-4 border-l-transparent border-r-transparent border-t-slate-800"></div>
+      </div>
+    </button>
+  );
+};
 
 const StatCard = ({ title, value, subtext, icon: Icon, color, active = false }: { title: string, value: string | number, subtext?: string, icon: any, color: string, active?: boolean }) => (
   <div className={`bg-white p-4 md:p-6 rounded-2xl shadow-sm border flex items-center justify-between transition-all hover:shadow-md ${active ? 'border-red-400 ring-2 ring-red-100' : 'border-slate-100'}`}>
@@ -150,12 +334,12 @@ const CourseCard: React.FC<{ course: Course; onClick: () => void }> = ({ course,
         <div>
           <p className="text-[10px] md:text-xs text-slate-400 uppercase font-semibold">Promedio</p>
           <p className={`text-base md:text-lg font-bold ${course.averageClassGrade < 4.0 ? 'text-red-600' : 'text-slate-700'}`}>
-            {course.averageClassGrade}
+            {Number(course.averageClassGrade).toFixed(1)}
           </p>
         </div>
         <div>
           <p className="text-[10px] md:text-xs text-slate-400 uppercase font-semibold">Asistencia</p>
-          <p className={`text-base md:text-lg font-bold ${course.averageAttendance < 50 ? 'text-red-600' : 'text-slate-700'}`}>
+          <p className={`text-base md:text-lg font-bold ${course.averageAttendance < 85 ? 'text-red-600' : 'text-slate-700'}`}>
             {course.averageAttendance}%
           </p>
         </div>
@@ -166,7 +350,7 @@ const CourseCard: React.FC<{ course: Course; onClick: () => void }> = ({ course,
           </p>
         </div>
         <div>
-           <p className="text-[10px] md:text-xs text-slate-400 uppercase font-semibold">Reprobados</p>
+           <p className="text-[10px] md:text-xs text-slate-400 uppercase font-semibold">Repitentes</p>
            <p className={`text-xs md:text-sm font-bold ${course.failedStudents > course.passedStudents ? 'text-red-600' : 'text-slate-600'}`}>
              {course.failedStudents} Alumnos
            </p>
@@ -193,6 +377,13 @@ const SidebarItem = ({ icon: Icon, label, active, onClick }: { icon: any, label:
 // --- Views ---
 
 const DemographicsView = () => {
+    // Mock data for age analysis chart
+    const ageStats = [
+        { name: 'Menores (<18)', Asistencia: 42, Reprobación: 88, Deserción: 12 },
+        { name: 'Adultos (18-50)', Asistencia: 68, Reprobación: 35, Deserción: 25 },
+        { name: 'Mayores (50+)', Asistencia: 94, Reprobación: 5, Deserción: 58 },
+    ];
+
     return (
         <div className="space-y-6 md:space-y-8 animate-fade-in">
              <div className="bg-indigo-700 rounded-3xl p-6 md:p-8 text-white shadow-xl relative overflow-hidden">
@@ -207,7 +398,6 @@ const DemographicsView = () => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
-                {/* Profile: Minors */}
                 <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border-l-8 border-red-500 flex flex-col h-full">
                     <div className="flex items-center gap-4 mb-6">
                         <div className="p-3 bg-red-100 rounded-full text-red-600">
@@ -233,7 +423,6 @@ const DemographicsView = () => {
                     </div>
                 </div>
 
-                {/* Profile: Adults */}
                 <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border-l-8 border-green-500 flex flex-col h-full">
                     <div className="flex items-center gap-4 mb-6">
                         <div className="p-3 bg-green-100 rounded-full text-green-600">
@@ -259,7 +448,27 @@ const DemographicsView = () => {
                 </div>
             </div>
 
-            {/* Case Studies Table */}
+            <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-100">
+                <div className="mb-6">
+                    <h3 className="text-lg font-bold text-slate-800">Estadísticas Comparativas por Grupo Etario</h3>
+                    <p className="text-sm text-slate-500">Visualización de las tendencias de Asistencia vs Riesgo Académico y Deserción</p>
+                </div>
+                <div className="h-80 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={ageStats} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                            <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} dy={10} />
+                            <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                            <Tooltip content={<CustomTooltip />} cursor={{fill: '#f8fafc'}} />
+                            <Legend iconType="circle" wrapperStyle={{ paddingTop: '20px' }} />
+                            <Bar name="% Asistencia Promedio" dataKey="Asistencia" fill="#6366f1" radius={[6, 6, 0, 0]} barSize={32} />
+                            <Bar name="% Tasa Reprobación" dataKey="Reprobación" fill="#ef4444" radius={[6, 6, 0, 0]} barSize={32} />
+                            <Bar name="% Tasa Retiro" dataKey="Deserción" fill="#eab308" radius={[6, 6, 0, 0]} barSize={32} />
+                        </BarChart>
+                    </ResponsiveContainer>
+                </div>
+            </div>
+
             <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
                 <div className="p-6 border-b border-slate-100">
                     <h3 className="text-lg font-bold text-slate-800">Casos Representativos del Estudio</h3>
@@ -288,7 +497,7 @@ const DemographicsView = () => {
                                     <td className="px-6 py-4 text-slate-600 whitespace-nowrap">{student.course}</td>
                                     <td className="px-6 py-4">
                                         <div className="flex items-center gap-2">
-                                            <span className={`font-bold ${student.attendance < 85 ? 'text-red-500' : 'text-green-500'}`}>{student.attendance}%</span>
+                                            <span className={`font-bold ${student.attendance < 85 ? 'text-red-600' : 'text-green-500'}`}>{student.attendance}%</span>
                                             <div className="w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden">
                                                 <div className={`h-full rounded-full ${student.attendance < 85 ? 'bg-red-500' : 'bg-green-500'}`} style={{ width: `${student.attendance}%` }}></div>
                                             </div>
@@ -296,7 +505,7 @@ const DemographicsView = () => {
                                     </td>
                                     <td className="px-6 py-4">
                                         <span className={`px-2 py-1 rounded-full text-xs font-bold ${
-                                            student.status === 'Reprobado' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
+                                            student.status === 'Repitente' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
                                         }`}>{student.status}</span>
                                     </td>
                                 </tr>
@@ -317,7 +526,7 @@ const Article7View = () => {
                     <h1 className="text-xl md:text-3xl font-bold mb-3 md:mb-4">Análisis de Impacto: Artículo 7</h1>
                     <p className="text-rose-100 text-sm md:text-lg leading-relaxed">
                         Este grupo representa el "Borde del Abismo": estudiantes que aprobaron académicamente pero que estuvieron a punto de reprobar por inasistencia.
-                        Fueron salvados por la discrecionalidad del Artículo 7, pero representan un <strong>riesgo latente</strong> para el próximo año.
+                        Fueron salvados por la discrecionalidad del Artículo 7, pero representan un <strong>riesgo latente</strong> para el presente año.
                     </p>
                 </div>
                 <div className="absolute right-0 top-0 h-full w-1/3 opacity-10 bg-white transform skew-x-12"></div>
@@ -339,7 +548,7 @@ const Article7View = () => {
                     subtext="Muy por debajo del 85% requerido"
                 />
                  <StatCard 
-                    title="Riesgo 2024" 
+                    title="Riesgo 2025" 
                     value="Alto" 
                     icon={AlertTriangle} 
                     color="bg-red-500"
@@ -371,9 +580,9 @@ const Article7View = () => {
                                     <td className="px-6 py-4 text-slate-600 whitespace-nowrap">{student.course}</td>
                                     <td className="px-6 py-4">
                                         <div className="flex items-center gap-2">
-                                            <span className="font-bold text-orange-600">{student.attendance}%</span>
+                                            <span className="font-bold text-red-600">{student.attendance}%</span>
                                             <div className="w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                                                <div className="h-full rounded-full bg-orange-500" style={{ width: `${student.attendance}%` }}></div>
+                                                <div className="h-full rounded-full bg-red-500" style={{ width: `${student.attendance}%` }}></div>
                                             </div>
                                         </div>
                                     </td>
@@ -391,7 +600,6 @@ const Article7View = () => {
 }
 
 const CriticalFocusView = () => {
-    // Calculo de Desertores: Estado 'at-risk' (Reprobado) y Asistencia < 50%
     const desertores = useMemo(() => {
         return MOCK_COURSES.flatMap(c => 
             c.students.map(s => ({...s, courseName: c.name, courseCode: c.code}))
@@ -399,7 +607,6 @@ const CriticalFocusView = () => {
         .sort((a, b) => a.attendanceRate - b.attendanceRate);
     }, []);
 
-    // Agrupación por curso para el panel resumen
     const desertoresByCourse = useMemo(() => {
         const stats = MOCK_COURSES.map(c => {
             const courseDesertores = c.students.filter(s => s.status === 'at-risk' && s.attendanceRate < 50);
@@ -443,7 +650,6 @@ const CriticalFocusView = () => {
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-3">
-                    {/* Summary by Course Table */}
                     <div className="lg:col-span-1 border-r border-slate-100 bg-slate-50/50 p-4 md:p-6">
                         <h4 className="text-xs font-bold text-slate-500 uppercase mb-4 flex items-center gap-2">
                             Impacto por Curso
@@ -463,7 +669,6 @@ const CriticalFocusView = () => {
                         </div>
                     </div>
 
-                    {/* Detailed List */}
                     <div className="lg:col-span-2 bg-white p-0">
                         <div className="px-4 md:px-6 py-3 border-b border-slate-100 flex justify-between items-center bg-slate-50/30">
                             <h4 className="text-xs font-bold text-slate-500 uppercase">Nómina Detallada</h4>
@@ -489,7 +694,7 @@ const CriticalFocusView = () => {
                                                 </span>
                                             </td>
                                             <td className="px-6 py-3 text-center">
-                                                <span className="text-[10px] font-bold text-red-600 bg-red-50 px-2 py-1 rounded-full border border-red-100">REPROBADO</span>
+                                                <span className="text-[10px] font-bold text-red-600 bg-red-50 px-2 py-1 rounded-full border border-red-100">REPITENTE</span>
                                             </td>
                                         </tr>
                                     ))}
@@ -517,7 +722,6 @@ const CriticalSubjectsView = () => {
                 <div className="absolute right-0 top-0 h-full w-1/3 opacity-10 bg-white transform skew-x-12"></div>
             </div>
 
-            {/* NEW TABLE SECTION */}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
                 <div className="p-4 md:p-6 border-b border-slate-100">
                     <h3 className="text-lg font-bold text-slate-800">1. Resumen Global de Reprobación en Asignaturas Críticas</h3>
@@ -603,7 +807,6 @@ const CriticalSubjectsView = () => {
                     ))}
                  </div>
                  
-                 {/* Footer Conclusion */}
                  <div className="bg-indigo-50 p-6 border-t border-indigo-100 flex items-start gap-4">
                     <div className="p-2 bg-indigo-100 rounded-lg text-indigo-600">
                          <Lightbulb className="w-6 h-6" />
@@ -620,10 +823,16 @@ const CriticalSubjectsView = () => {
     );
 }
 
-const StudentsView = () => {
-    const [searchTerm, setSearchTerm] = useState('');
+const StudentsView = ({ initialSearchTerm = '' }: { initialSearchTerm?: string }) => {
+    const [searchTerm, setSearchTerm] = useState(initialSearchTerm);
     const [statusFilter, setStatusFilter] = useState('all');
     const [attendanceFilter, setAttendanceFilter] = useState('all');
+
+    useEffect(() => {
+        if (initialSearchTerm) {
+            setSearchTerm(initialSearchTerm);
+        }
+    }, [initialSearchTerm]);
   
     const allStudents = useMemo(() => {
       return MOCK_COURSES.flatMap(c => c.students.map(s => ({
@@ -675,6 +884,10 @@ const StudentsView = () => {
                         className="w-full pl-9 pr-4 py-2 bg-white border border-slate-200 rounded-lg text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                      />
                   </div>
+                  <VoiceSearchButton 
+                    onSearch={setSearchTerm} 
+                    placeholderText="Busca algún curso o alumno en particular por voz"
+                  />
                   <div className="flex flex-col sm:flex-row w-full sm:w-auto gap-3">
                       <select 
                           value={statusFilter}
@@ -683,7 +896,7 @@ const StudentsView = () => {
                       >
                           <option value="all">Estado: Todos</option>
                           <option value="active">Promovidos</option>
-                          <option value="at-risk">Reprobados</option>
+                          <option value="at-risk">Repitentes</option>
                           <option value="withdrawn">Retirados</option>
                       </select>
                       <select 
@@ -732,19 +945,18 @@ const StudentsView = () => {
                       <td className="px-4 py-3 md:px-6 md:py-4 text-xs font-semibold text-slate-500 whitespace-nowrap">{student.courseCode}</td>
                       <td className="px-4 py-3 md:px-6 md:py-4">
                            {student.status === 'withdrawn' ? <span className="text-xs text-slate-400">N/A</span> : 
-                           <span className={`text-xs font-bold ${student.attendanceRate < 50 ? 'text-red-600' : 'text-slate-600'}`}>{student.attendanceRate}%</span>}
+                           <span className={`text-xs font-bold ${student.attendanceRate < 85 ? 'text-red-600' : 'text-slate-600'}`}>{student.attendanceRate}%</span>}
                       </td>
                        <td className="px-4 py-3 md:px-6 md:py-4 font-bold text-slate-700">{student.averageGrade > 0 ? student.averageGrade.toFixed(1) : '-'}</td>
                        <td className="px-4 py-3 md:px-6 md:py-4">
                           <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                              student.status === 'excellent' ? 'bg-green-100 text-green-800' :
-                              student.status === 'at-risk' ? 'bg-red-100 text-red-800' :
                               student.status === 'withdrawn' ? 'bg-slate-100 text-slate-500' :
+                              student.status === 'at-risk' ? 'bg-red-100 text-red-800' :
                               'bg-blue-100 text-blue-800'
                           }`}>
-                              {student.status === 'at-risk' ? 'Reprobado' : 
-                              student.status === 'excellent' ? 'Promovido' : 
-                              student.status === 'withdrawn' ? 'Retirado' : 'Promovido'}
+                              {student.status === 'withdrawn' ? 'Retirado' : 
+                               student.status === 'at-risk' ? 'Repitente' : 
+                               'Promovido'}
                           </span>
                        </td>
                     </tr>
@@ -833,10 +1045,152 @@ const RetentionView = () => {
     );
 }
 
+const CourseDetailView = ({ course, onBack }: { course: Course, onBack: () => void }) => {
+   return (
+     <div className="space-y-6 animate-fade-in">
+        <button onClick={onBack} className="flex items-center text-slate-500 hover:text-indigo-600 font-medium transition-colors">
+            <ChevronRight className="w-4 h-4 rotate-180 mr-1" />
+            Volver al Panel
+        </button>
+        
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 md:p-8">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+                <div>
+                    <span className="inline-block px-3 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs font-bold mb-2 uppercase tracking-wide">
+                        {course.code}
+                    </span>
+                    <h1 className="text-2xl md:text-3xl font-bold text-slate-800">{course.name}</h1>
+                    <div className="flex items-center gap-2 text-slate-500 mt-2">
+                        <Users className="w-4 h-4" />
+                        <span>Profesor Jefe: <strong>{course.headTeacher}</strong></span>
+                    </div>
+                </div>
+                 <div className="flex gap-3">
+                    <div className="text-right px-4 py-2 bg-slate-50 rounded-xl border border-slate-100">
+                        <p className="text-xs text-slate-400 uppercase font-bold">Promedio</p>
+                        <p className={`text-xl font-bold ${course.averageClassGrade < 4.0 ? 'text-red-600' : 'text-slate-700'}`}>{Number(course.averageClassGrade).toFixed(1)}</p>
+                    </div>
+                    <div className="text-right px-4 py-2 bg-slate-50 rounded-xl border border-slate-100">
+                        <p className="text-xs text-slate-400 uppercase font-bold">Asistencia</p>
+                        <p className={`text-xl font-bold ${course.averageAttendance < 85 ? 'text-red-600' : 'text-slate-700'}`}>{course.averageAttendance}%</p>
+                    </div>
+                </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                <div className="h-64 md:col-span-1">
+                    <h3 className="text-sm font-bold text-slate-700 mb-4">Distribución de Rendimiento</h3>
+                     <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                            <Pie
+                                data={course.gradeDistribution}
+                                cx="50%"
+                                cy="50%"
+                                innerRadius={60}
+                                outerRadius={80}
+                                paddingAngle={5}
+                                dataKey="count"
+                                nameKey="range"
+                            >
+                                {course.gradeDistribution.map((entry, index) => (
+                                    <Cell key={`cell-${index}`} fill={entry.fill} />
+                                ))}
+                            </Pie>
+                            <Tooltip formatter={(value, name) => [value, name]} />
+                            <Legend verticalAlign="bottom" height={36} />
+                        </PieChart>
+                    </ResponsiveContainer>
+                </div>
+                <div className="md:col-span-2">
+                    <h3 className="text-sm font-bold text-slate-700 mb-4">Nómina de Estudiantes</h3>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm">
+                            <thead className="bg-slate-50 text-slate-500 uppercase font-bold text-xs">
+                                <tr>
+                                    <th className="px-4 py-3 rounded-l-lg">Nombre</th>
+                                    <th className="px-4 py-3">Promedio</th>
+                                    <th className="px-4 py-3">Asistencia</th>
+                                    <th className="px-4 py-3 rounded-r-lg">Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {course.students.map((student) => (
+                                    <tr key={student.id} className="hover:bg-slate-50 transition-colors">
+                                        <td className="px-4 py-3 font-medium text-slate-700">{student.name}</td>
+                                        <td className="px-4 py-3 font-bold">{student.averageGrade > 0 ? student.averageGrade.toFixed(1) : '-'}</td>
+                                        <td className={`px-4 py-3 font-bold ${student.attendanceRate < 85 ? 'text-red-500' : 'text-slate-600'}`}>
+                                            {student.attendanceRate ? `${student.attendanceRate}%` : '-'}
+                                        </td>
+                                        <td className="px-4 py-3">
+                                            <span className={`px-2 py-1 rounded-full text-xs font-bold ${
+                                                student.status === 'withdrawn' ? 'bg-slate-100 text-slate-500' :
+                                                student.status === 'at-risk' ? 'bg-red-100 text-red-700' :
+                                                'bg-blue-100 text-blue-700'
+                                            }`}>
+                                                {student.status === 'withdrawn' ? 'Retirado' : 
+                                                 student.status === 'at-risk' ? 'Repitente' : 
+                                                 'Promovido'}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+     </div>
+   );
+}
+
 // Updated Dashboard to include original banners + new "Foco Crítico" section
-const DashboardView = ({ onNavigate }: { onNavigate: (view: any) => void }) => {
+const DashboardView = ({ onNavigate, onSearch, onCourseClick }: { onNavigate: (view: any) => void, onSearch: (term: string) => void, onCourseClick: (course: Course) => void }) => {
+    const [searchTerm, setSearchTerm] = useState('');
+  
+    const filteredCourses = useMemo(() => {
+        return MOCK_COURSES.filter(c => 
+        c.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
+        c.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        c.headTeacher.toLowerCase().includes(searchTerm.toLowerCase())
+        );
+    }, [searchTerm]);
+
+    // Handle internal search and propagate to parent if needed
+    const handleSearch = (term: string) => {
+        setSearchTerm(term);
+        onSearch(term);
+    }
+
     return (
         <div className="space-y-6 md:space-y-8 animate-fade-in">
+             {/* Search Header for Dashboard */}
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col md:flex-row items-center justify-between gap-4">
+                <div>
+                    <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                        <Mic className="w-5 h-5 text-indigo-500" />
+                        Búsqueda Rápida
+                    </h2>
+                    <p className="text-slate-500 text-sm">Encuentra estudiantes usando tu voz DICTA 1 O SUS 2 APELLIDOS.</p>
+                </div>
+                <div className="w-full md:w-auto flex gap-2">
+                     <div className="relative group w-full sm:w-auto">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
+                        <input 
+                        type="text" 
+                        placeholder="Buscar curso, profesor..." 
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        className="pl-9 pr-4 py-3 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 w-full sm:w-64 text-sm"
+                        />
+                    </div>
+                    <VoiceSearchButton 
+                        onSearch={handleSearch}
+                        placeholderText="Dí el nombre del alumno o curso..." 
+                    />
+                </div>
+            </div>
+
             {/* 1. Original Banners (Restored) */}
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6">
                  {/* Age Analysis Banner */}
@@ -944,7 +1298,7 @@ const DashboardView = ({ onNavigate }: { onNavigate: (view: any) => void }) => {
                 />
                 <StatCard 
                     title="Promedio General" 
-                    value={GLOBAL_STATS.averageGlobalGrade} 
+                    value={Number(GLOBAL_STATS.averageGlobalGrade).toFixed(1)} 
                     subtext="Escala 1.0 a 7.0"
                     icon={GraduationCap} 
                     color="bg-green-500" 
@@ -977,376 +1331,163 @@ const DashboardView = ({ onNavigate }: { onNavigate: (view: any) => void }) => {
                     {/* Minors */}
                     <div className="p-4 md:p-6 bg-white/60">
                          <div className="flex items-center gap-3 mb-4">
-                             <div className="p-2 bg-red-100 text-red-600 rounded-lg">
+                             <div className="p-2 bg-red-100 text-red-600 rounded-full">
                                  <Baby className="w-5 h-5" />
                              </div>
                              <div>
-                                 <h4 className="font-bold text-slate-800">Menores ({'<'} 18 años)</h4>
-                                 <p className="text-xs text-slate-500">Educación Básica y TP Inicial</p>
+                                 <h4 className="font-bold text-slate-800">Menores de Edad</h4>
+                                 <p className="text-xs text-slate-500">Alta Inasistencia</p>
                              </div>
                          </div>
-                         <div className="space-y-3">
-                             <div className="flex justify-between items-center text-sm">
-                                 <span className="text-slate-600">Riesgo Principal</span>
-                                 <span className="font-bold text-red-500 bg-red-50 px-2 py-1 rounded">Inasistencia</span>
-                             </div>
-                             <div className="flex justify-between items-center text-sm">
-                                 <span className="text-slate-600">Tendencia</span>
-                                 <span className="font-medium text-slate-800">Desvinculación tácita</span>
-                             </div>
+                         <p className="text-sm text-slate-600 mb-2">
+                             Problema crítico de asistencia, pero matriculados. Riesgo de reprobación masiva.
+                         </p>
+                         <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                             <div className="bg-red-500 h-1.5 rounded-full" style={{ width: '85%' }}></div>
                          </div>
+                         <p className="text-xs text-right text-red-500 font-bold mt-1">Riesgo Alto</p>
                     </div>
 
                     {/* Adults */}
                     <div className="p-4 md:p-6 bg-white/60">
                          <div className="flex items-center gap-3 mb-4">
-                             <div className="p-2 bg-emerald-100 text-emerald-600 rounded-lg">
+                             <div className="p-2 bg-green-100 text-green-600 rounded-full">
                                  <Accessibility className="w-5 h-5" />
                              </div>
                              <div>
-                                 <h4 className="font-bold text-slate-800">Adultos ({'>'} 18 años)</h4>
-                                 <p className="text-xs text-slate-500">Educación Media HC/TP</p>
+                                 <h4 className="font-bold text-slate-800">Adultos Mayores</h4>
+                                 <p className="text-xs text-slate-500">Alta Deserción</p>
                              </div>
                          </div>
-                         <div className="space-y-3">
-                             <div className="flex justify-between items-center text-sm">
-                                 <span className="text-slate-600">Riesgo Principal</span>
-                                 <span className="font-bold text-amber-500 bg-amber-50 px-2 py-1 rounded">Retiro Formal</span>
-                             </div>
-                             <div className="flex justify-between items-center text-sm">
-                                 <span className="text-slate-600">Tendencia</span>
-                                 <span className="font-medium text-slate-800">Abandono por trabajo/salud</span>
-                             </div>
+                         <p className="text-sm text-slate-600 mb-2">
+                             Excelente asistencia cuando están activos, pero alto riesgo de retiro formal.
+                         </p>
+                         <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                             <div className="bg-yellow-500 h-1.5 rounded-full" style={{ width: '45%' }}></div>
                          </div>
+                         <p className="text-xs text-right text-yellow-600 font-bold mt-1">Riesgo Medio</p>
                     </div>
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 md:gap-8">
-                <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-100">
-                    <h3 className="text-lg font-bold text-slate-800 mb-6">Retiros Formales por Curso (Status 'Y')</h3>
-                    <div className="h-64 md:h-80">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={MOCK_COURSES}>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                                <XAxis dataKey="code" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
-                                <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
-                                <Tooltip content={<CustomTooltip />} cursor={{ fill: '#f8fafc' }} />
-                                <Legend />
-                                <Bar name="Matrícula Inicial" dataKey="initialEnrollment" fill="#e2e8f0" radius={[4, 4, 0, 0]} />
-                                <Bar name="Retiros Formales" dataKey="withdrawnStudents" fill="#64748b" radius={[4, 4, 0, 0]} />
-                            </BarChart>
-                        </ResponsiveContainer>
-                    </div>
-                </div>
-
-                <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-100">
-                    <h3 className="text-lg font-bold text-slate-800 mb-6">Rendimiento Académico vs Asistencia</h3>
-                     <div className="h-64 md:h-80">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <ComposedChart data={MOCK_COURSES}>
-                                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                                 <XAxis dataKey="code" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
-                                 <YAxis yAxisId="left" orientation="left" domain={[0, 7]} axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
-                                 <YAxis yAxisId="right" orientation="right" domain={[0, 100]} axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
-                                 <Tooltip content={<CustomTooltip />} cursor={{ fill: '#f8fafc' }} />
-                                 <Legend />
-                                 <Bar yAxisId="left" name="Promedio Notas" dataKey="averageClassGrade" fill="#8b5cf6" radius={[4, 4, 0, 0]} barSize={20} />
-                                 <Line yAxisId="right" type="monotone" name="Asistencia %" dataKey="averageAttendance" stroke="#f97316" strokeWidth={3} dot={{ r: 4, fill: '#f97316' }} />
-                            </ComposedChart>
-                        </ResponsiveContainer>
-                    </div>
+            <div>
+                <h2 className="text-xl font-bold text-slate-800 mb-4 flex items-center gap-2">
+                    <BookOpen className="w-5 h-5 text-indigo-600" />
+                    Cursos Activos
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {filteredCourses.map(course => (
+                    <CourseCard key={course.id} course={course} onClick={() => onCourseClick(course)} />
+                ))}
                 </div>
             </div>
         </div>
     );
 };
 
-const CoursesView = ({ onSelectCourse }: { onSelectCourse: (course: Course) => void }) => (
-    <div className="space-y-6 animate-fade-in">
-        <div className="flex flex-col md:flex-row justify-between items-center gap-4">
-            <h2 className="text-xl md:text-2xl font-bold text-slate-800">Cursos 2023</h2>
-            <div className="relative w-full md:w-64">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400 w-4 h-4" />
-                <input 
-                    type="text" 
-                    placeholder="Buscar curso..." 
-                    className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                />
-            </div>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
-            {MOCK_COURSES.map(course => (
-                <CourseCard key={course.id} course={course} onClick={() => onSelectCourse(course)} />
-            ))}
-        </div>
-    </div>
-);
-
-const CourseDetailView = ({ course, onBack }: { course: Course, onBack: () => void }) => {
-    return (
-        <div className="space-y-6 md:space-y-8 animate-fade-in">
-             <button onClick={onBack} className="flex items-center text-slate-500 hover:text-indigo-600 transition-colors font-medium">
-                 <ChevronRight className="w-5 h-5 rotate-180 mr-1" />
-                 Volver al listado
-             </button>
-
-             <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 md:p-8">
-                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
-                     <div>
-                         <span className="text-indigo-600 font-bold tracking-wide text-xs md:text-sm uppercase mb-1 block">{course.code} - {course.schedule}</span>
-                         <h1 className="text-2xl md:text-3xl font-bold text-slate-900">{course.name}</h1>
-                         <p className="text-slate-500 mt-2 text-sm md:text-base">Profesor Jefe: <span className="font-semibold text-slate-700">{course.headTeacher}</span></p>
-                     </div>
-                     <div className="flex gap-3 w-full md:w-auto">
-                         <div className="flex-1 text-center px-4 py-2 bg-slate-50 rounded-xl border border-slate-100">
-                             <p className="text-[10px] md:text-xs text-slate-400 uppercase font-bold">Promedio</p>
-                             <p className={`text-lg md:text-xl font-bold ${course.averageClassGrade < 4.0 ? 'text-red-600' : 'text-slate-800'}`}>{course.averageClassGrade}</p>
-                         </div>
-                         <div className="flex-1 text-center px-4 py-2 bg-slate-50 rounded-xl border border-slate-100">
-                             <p className="text-[10px] md:text-xs text-slate-400 uppercase font-bold">Asistencia</p>
-                             <p className={`text-lg md:text-xl font-bold ${course.averageAttendance < 85 ? 'text-orange-600' : 'text-slate-800'}`}>{course.averageAttendance}%</p>
-                         </div>
-                     </div>
-                 </div>
-
-                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 md:gap-8 border-t border-slate-100 pt-6 md:pt-8">
-                      <div className="lg:col-span-2">
-                           <h3 className="text-lg font-bold text-slate-800 mb-4">Nómina de Estudiantes</h3>
-                           <div className="overflow-x-auto">
-                                <table className="w-full text-left border-collapse min-w-[600px]">
-                                    <thead>
-                                        <tr className="border-b border-slate-200">
-                                            <th className="py-3 pr-4 font-semibold text-slate-500 text-sm">Nombre</th>
-                                            <th className="py-3 px-4 font-semibold text-slate-500 text-sm text-center">Promedio</th>
-                                            <th className="py-3 px-4 font-semibold text-slate-500 text-sm text-center">Asistencia</th>
-                                            <th className="py-3 pl-4 font-semibold text-slate-500 text-sm text-right">Estado</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100">
-                                        {course.students.map(student => (
-                                            <tr key={student.id} className="group hover:bg-slate-50 transition-colors">
-                                                <td className="py-3 pr-4 font-medium text-slate-700 whitespace-nowrap">{student.name}</td>
-                                                <td className="py-3 px-4 text-center font-mono">
-                                                    {student.averageGrade ? (
-                                                        <span className={student.averageGrade < 4.0 ? 'text-red-600 font-bold' : 'text-slate-600'}>
-                                                            {student.averageGrade}
-                                                        </span>
-                                                    ) : <span className="text-slate-300">-</span>}
-                                                </td>
-                                                <td className="py-3 px-4 text-center font-mono">
-                                                    {student.attendanceRate ? (
-                                                        <span className={student.attendanceRate < 85 ? 'text-orange-600 font-bold' : 'text-slate-600'}>
-                                                            {student.attendanceRate}%
-                                                        </span>
-                                                    ) : <span className="text-slate-300">-</span>}
-                                                </td>
-                                                <td className="py-3 pl-4 text-right">
-                                                    <span className={`inline-block px-2 py-1 rounded-md text-xs font-bold ${
-                                                        student.status === 'withdrawn' ? 'bg-slate-100 text-slate-500' :
-                                                        student.status === 'at-risk' ? 'bg-red-100 text-red-700' :
-                                                        student.status === 'excellent' ? 'bg-green-100 text-green-700' :
-                                                        'bg-blue-100 text-blue-700'
-                                                    }`}>
-                                                        {student.status === 'withdrawn' ? 'Retirado' :
-                                                         student.status === 'at-risk' ? 'Reprobado' :
-                                                         student.status === 'excellent' ? 'Promovido' : 'Activo'}
-                                                    </span>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                           </div>
-                      </div>
-                      <div>
-                          <div className="bg-slate-50 rounded-xl p-4 md:p-6 mb-6">
-                               <h4 className="font-bold text-slate-800 mb-4">Distribución Final</h4>
-                               <div className="h-48">
-                                   <ResponsiveContainer width="100%" height="100%">
-                                        <PieChart>
-                                            <Pie 
-                                                data={course.gradeDistribution} 
-                                                dataKey="count" 
-                                                nameKey="range" 
-                                                cx="50%" 
-                                                cy="50%" 
-                                                innerRadius={40} 
-                                                outerRadius={70} 
-                                                paddingAngle={5}
-                                            >
-                                                {course.gradeDistribution.map((entry, index) => (
-                                                    <Cell key={`cell-${index}`} fill={entry.fill} />
-                                                ))}
-                                            </Pie>
-                                            <Tooltip />
-                                            <Legend verticalAlign="bottom" height={36}/>
-                                        </PieChart>
-                                   </ResponsiveContainer>
-                               </div>
-                          </div>
-                      </div>
-                 </div>
-             </div>
-        </div>
-    );
-}
-
-// --- Main App Component ---
-
-const App: React.FC = () => {
-  const [currentView, setCurrentView] = useState<'dashboard' | 'courses' | 'students' | 'grades' | 'demographics' | 'article7' | 'critical_subjects' | 'critical_focus'>('dashboard');
+const App = () => {
+  const [currentView, setCurrentView] = useState('dashboard');
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [globalSearchTerm, setGlobalSearchTerm] = useState('');
 
-  const renderContent = () => {
-      if (selectedCourse) {
-          return <CourseDetailView course={selectedCourse} onBack={() => setSelectedCourse(null)} />;
-      }
+  const navigateTo = (view: string) => {
+    setCurrentView(view);
+    setSelectedCourse(null);
+    setIsMobileMenuOpen(false);
+    window.scrollTo(0, 0);
+  };
 
-      switch (currentView) {
-          case 'dashboard': return <DashboardView onNavigate={setCurrentView} />;
-          case 'courses': return <CoursesView onSelectCourse={setSelectedCourse} />;
-          case 'students': return <StudentsView />;
-          case 'grades': return <RetentionView />;
-          case 'demographics': return <DemographicsView />;
-          case 'article7': return <Article7View />;
-          case 'critical_subjects': return <CriticalSubjectsView />;
-          case 'critical_focus': return <CriticalFocusView />;
-          default: return <DashboardView onNavigate={setCurrentView} />;
-      }
+  const handleCourseClick = (course: Course) => {
+      setSelectedCourse(course);
+      window.scrollTo(0, 0);
+  };
+
+  const handleBackToDashboard = () => {
+      setSelectedCourse(null);
+  };
+
+  const renderView = () => {
+    if (currentView === 'dashboard' && selectedCourse) {
+        return <CourseDetailView course={selectedCourse} onBack={handleBackToDashboard} />;
+    }
+
+    switch(currentView) {
+      case 'dashboard': return <DashboardView onNavigate={navigateTo} onSearch={(term) => { setGlobalSearchTerm(term); /* navigateTo('students'); */ }} onCourseClick={handleCourseClick} />;
+      case 'demographics': return <DemographicsView />;
+      case 'article7': return <Article7View />;
+      case 'critical_focus': return <CriticalFocusView />;
+      case 'critical_subjects': return <CriticalSubjectsView />;
+      case 'students': return <StudentsView initialSearchTerm={globalSearchTerm} />;
+      case 'retention': return <RetentionView />;
+      default: return <DashboardView onNavigate={navigateTo} onSearch={(term) => { setGlobalSearchTerm(term); /* navigateTo('students'); */ }} onCourseClick={handleCourseClick} />;
+    }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex font-sans text-slate-900">
-      
+    <div className="flex min-h-screen bg-slate-50 font-sans text-slate-900">
+      {/* Mobile Menu Overlay */}
+      {isMobileMenuOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 z-40 md:hidden" onClick={() => setIsMobileMenuOpen(false)}></div>
+      )}
+
       {/* Sidebar */}
-      <aside className={`fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-slate-200 transform transition-transform duration-300 ease-in-out lg:translate-x-0 lg:static lg:inset-0 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="h-full flex flex-col">
-          <div className="p-6 border-b border-slate-100 flex justify-between items-center">
-             <div className="flex items-center space-x-2">
-                 <div className="bg-indigo-600 text-white p-2 rounded-lg">
-                     <GraduationCap className="w-6 h-6" />
+      <aside className={`fixed md:sticky top-0 h-screen w-72 bg-white border-r border-slate-200 z-50 transition-transform duration-300 ease-in-out ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
+        <div className="p-6 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+                <AppLogo size="large" />
+                <div>
+                    <h1 className="text-xl font-black text-slate-800 tracking-tight leading-none">Estadísticas<br/>CEIA25</h1>
+                </div>
+            </div>
+            <button onClick={() => setIsMobileMenuOpen(false)} className="md:hidden text-slate-400 hover:text-slate-600">
+                <X className="w-6 h-6" />
+            </button>
+        </div>
+
+        <nav className="px-4 space-y-2 mt-2">
+            <p className="px-4 text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">General</p>
+            <SidebarItem icon={LayoutDashboard} label="Panel General" active={currentView === 'dashboard' && !selectedCourse} onClick={() => navigateTo('dashboard')} />
+            <SidebarItem icon={Users} label="Directorio Estudiantes" active={currentView === 'students'} onClick={() => navigateTo('students')} />
+            <SidebarItem icon={UserMinus} label="Retención Escolar" active={currentView === 'retention'} onClick={() => navigateTo('retention')} />
+            
+            <p className="px-4 text-xs font-bold text-slate-400 uppercase tracking-wider mt-8 mb-2">Análisis Crítico</p>
+            <SidebarItem icon={Baby} label="Demografía y Riesgo" active={currentView === 'demographics'} onClick={() => navigateTo('demographics')} />
+            <SidebarItem icon={AlertCircle} label="Foco Crítico (Deserción)" active={currentView === 'critical_focus'} onClick={() => navigateTo('critical_focus')} />
+            <SidebarItem icon={ShieldCheck} label="Promoción Art. 7" active={currentView === 'article7'} onClick={() => navigateTo('article7')} />
+            <SidebarItem icon={BookOpen} label="Asignaturas Críticas" active={currentView === 'critical_subjects'} onClick={() => navigateTo('critical_subjects')} />
+        </nav>
+
+        <div className="absolute bottom-0 w-full p-4 border-t border-slate-100 bg-slate-50">
+             <div className="flex items-center gap-3">
+                 <div className="w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center text-white font-bold text-sm">
+                     JR
                  </div>
-                 <span className="text-xl font-bold text-slate-800">Estadísticas CEIA25</span>
+                 <div>
+                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-tight">APLICACIÓN CREADA<br/>POR</p>
+                     <p className="text-sm font-bold text-slate-800">Juan P. Ramírez</p>
+                 </div>
              </div>
-             <button onClick={() => setIsSidebarOpen(false)} className="lg:hidden text-slate-400 hover:text-slate-600">
-                 <X className="w-6 h-6" />
-             </button>
-          </div>
-
-          <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
-             <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-4 mb-2 mt-4">General</div>
-             <SidebarItem 
-                icon={LayoutDashboard} 
-                label="Dashboard General" 
-                active={currentView === 'dashboard' && !selectedCourse} 
-                onClick={() => { setCurrentView('dashboard'); setSelectedCourse(null); setIsSidebarOpen(false); }} 
-             />
-             <SidebarItem 
-                icon={BookOpen} 
-                label="Cursos y Rendimiento" 
-                active={currentView === 'courses' || !!selectedCourse} 
-                onClick={() => { setCurrentView('courses'); setSelectedCourse(null); setIsSidebarOpen(false); }} 
-             />
-             <SidebarItem 
-                icon={Users} 
-                label="Directorio Estudiantes" 
-                active={currentView === 'students'} 
-                onClick={() => { setCurrentView('students'); setSelectedCourse(null); setIsSidebarOpen(false); }} 
-             />
-             <SidebarItem 
-                icon={TrendingUp} 
-                label="Informe de Retención" 
-                active={currentView === 'grades'} 
-                onClick={() => { setCurrentView('grades'); setSelectedCourse(null); setIsSidebarOpen(false); }} 
-             />
-
-             <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-4 mb-2 mt-6">Análisis Específicos</div>
-             <SidebarItem 
-                icon={Baby} 
-                label="Perfiles Demográficos" 
-                active={currentView === 'demographics'} 
-                onClick={() => { setCurrentView('demographics'); setSelectedCourse(null); setIsSidebarOpen(false); }} 
-             />
-             <SidebarItem 
-                icon={FileCheck} 
-                label="Casos Artículo 7" 
-                active={currentView === 'article7'} 
-                onClick={() => { setCurrentView('article7'); setSelectedCourse(null); setIsSidebarOpen(false); }} 
-             />
-             <SidebarItem 
-                icon={ClipboardList} 
-                label="Asignaturas Críticas" 
-                active={currentView === 'critical_subjects'} 
-                onClick={() => { setCurrentView('critical_subjects'); setSelectedCourse(null); setIsSidebarOpen(false); }} 
-             />
-             <SidebarItem 
-                icon={AlertCircle} 
-                label="Foco Crítico" 
-                active={currentView === 'critical_focus'} 
-                onClick={() => { setCurrentView('critical_focus'); setSelectedCourse(null); setIsSidebarOpen(false); }} 
-             />
-          </nav>
-
-          <div className="p-4 border-t border-slate-100">
-              <div className="bg-slate-50 rounded-xl p-4 flex items-center space-x-3">
-                  <div className="w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center text-white font-bold shrink-0">
-                      JR
-                  </div>
-                  <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-tight">APLICACIÓN CREADA POR</p>
-                      <p className="text-sm font-bold text-slate-800 leading-tight">Juan P. Ramírez</p>
-                      <p className="text-xs text-indigo-600 font-medium leading-tight">Amigo de la IA</p>
-                  </div>
-              </div>
-          </div>
         </div>
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col h-screen overflow-hidden">
-         {/* Header */}
-         <header className="bg-white border-b border-slate-200 h-16 flex items-center justify-between px-4 lg:px-8">
-             <div className="flex items-center">
-                 <button onClick={() => setIsSidebarOpen(true)} className="mr-4 lg:hidden text-slate-500 hover:text-indigo-600">
-                     <Menu className="w-6 h-6" />
-                 </button>
-                 <h2 className="text-lg md:text-xl font-bold text-slate-800 truncate max-w-[200px] md:max-w-none">
-                     {selectedCourse ? 'Detalle de Curso' : 
-                      currentView === 'dashboard' ? 'Resumen Ejecutivo 2025' :
-                      currentView === 'courses' ? 'Gestión de Cursos' : 
-                      currentView === 'students' ? 'Estudiantes' :
-                      currentView === 'grades' ? 'Retención' :
-                      currentView === 'demographics' ? 'Análisis Demográfico' : 
-                      currentView === 'article7' ? 'Reporte Artículo 7' : 
-                      currentView === 'critical_subjects' ? 'Asignaturas Críticas' : 'Foco Crítico: Deserción Real'}
-                 </h2>
-             </div>
-             <div className="flex items-center space-x-4">
-                 <button className="relative p-2 text-slate-400 hover:text-indigo-600 transition-colors">
-                     <Bell className="w-6 h-6" />
-                     <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border-2 border-white"></span>
-                 </button>
-             </div>
-         </header>
+      <main className="flex-1 min-w-0">
+          {/* Mobile Header */}
+          <header className="md:hidden bg-white border-b border-slate-200 p-4 flex items-center justify-between sticky top-0 z-30">
+               <div className="flex items-center gap-3">
+                    <button onClick={() => setIsMobileMenuOpen(true)} className="text-slate-500 hover:text-slate-700">
+                        <Menu className="w-6 h-6" />
+                    </button>
+                    <span className="font-bold text-slate-800">Estadísticas CEIA25</span>
+               </div>
+               <AppLogo size="small" />
+          </header>
 
-         {/* Scrollable Area */}
-         <div className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
-             <div className="max-w-7xl mx-auto">
-                 {renderContent()}
-             </div>
-         </div>
+          <div className="p-4 md:p-8 max-w-7xl mx-auto">
+              {renderView()}
+          </div>
       </main>
-
-      {/* Mobile Overlay */}
-      {isSidebarOpen && (
-          <div 
-            className="fixed inset-0 bg-slate-900 bg-opacity-50 z-40 lg:hidden backdrop-blur-sm"
-            onClick={() => setIsSidebarOpen(false)}
-          ></div>
-      )}
-
     </div>
   );
 };
